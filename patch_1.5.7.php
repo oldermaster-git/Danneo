@@ -226,34 +226,48 @@ $isRun = ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_update']));
             }
         }
 
-        // Исправление сигнатуры в /admin/system/menu/nod.function.php
+        // Исправление совместимости с PHP 8.x в /admin/system/menu/nod.function.php
         $nodFnFile = $rootDir . '/' . $adminDirName . '/system/menu/nod.function.php';
         if (is_file($nodFnFile)) {
             $code = file_get_contents($nodFnFile);
-            $newCode = preg_replace(
-                '/function\s+([a-zA-Z0-9_]+)\s*\(\s*\$cid\s*=\s*[^,]+,\s*\$level\s*=\s*[^,]+,\s*\$mod\s*=\s*[^,]+,\s*\$ignore_cat/',
-                'function $1($cid, $level, $mod, $ignore_cat',
-                $code,
-                1,
-                $cnt
-            );
-            if ($cnt > 0) {
-                patchBackup($adminDirName . '/system/menu/nod.function.php', $rootDir, $backupDir, $doBackup);
-                file_put_contents($nodFnFile, $newCode);
-                echo "  [ОК] Исправлена сигнатура функции в /{$adminDirName}/system/menu/nod.function.php\n";
-            }
-        }
+            $orig = $code;
 
-        // Защита trim() от null в Loader.php (ядро и админка)
-        foreach (['core/Loader.php', $adminDirName . '/core/Loader.php'] as $ldrRel) {
-            $ldrFull = $rootDir . '/' . $ldrRel;
-            if (is_file($ldrFull)) {
-                $code = file_get_contents($ldrFull);
-                if (strpos($code, "\$prefix = trim(\$prefix, '\\\\');") !== false) {
-                    patchBackup($ldrRel, $rootDir, $backupDir, $doBackup);
-                    file_put_contents($ldrFull, str_replace("\$prefix = trim(\$prefix, '\\\\');", "\$prefix = trim((string)\$prefix, '\\\\');", $code));
-                    echo "  [ОК] Исправлен trim() в /{$ldrRel}\n";
-                }
+            // 1. Универсальный фикс сигнатуры menu_cat() (для 1.5.5 и 1.5.6)
+            $code = preg_replace(
+                '/function\s+menu_cat\s*\([^)]*?(\$ignore_cats?)\s*\)/',
+                'function menu_cat($cid = 0, $level = 0, $mod = 0, $1 = array())',
+                $code,
+                1
+            );
+            $code = preg_replace(
+                '/global\s+\$selectcat\s*,\s*\$catid\s*,\s*\$ignore_cats?\s*,\s*\$option\s*;/',
+                'global $selectcat, $catid, $option;',
+                $code
+            );
+            $code = preg_replace(
+                '/if\s*\(\s*!\s*empty\(\s*(\$ignore_cats?)\s*\)\s*(?:AND|&&)\s*in_array\(/i',
+                'if ( ! empty($1) && is_array($1) && in_array(',
+                $code
+            );
+
+            // 2. Защита str_replace() от null в print_menu()
+            $code = str_replace(
+                "str_replace('_self', '', \$in['target'])",
+                "str_replace('_self', '', (string)(\$in['target'] ?? ''))",
+                $code
+            );
+
+            // 3. Проверка массива $conf в cache_menu()
+            $code = str_replace(
+                "\$type = (\$conf['setval'] == 'yes') ? 'print' : 'array';",
+                "\$type = (is_array(\$conf) && (\$conf['setval'] ?? '') === 'yes') ? 'print' : 'array';",
+                $code
+            );
+
+            if ($code !== $orig) {
+                patchBackup($adminDirName . '/system/menu/nod.function.php', $rootDir, $backupDir, $doBackup);
+                file_put_contents($nodFnFile, $code);
+                echo "  [ОК] Исправлена совместимость с PHP 8.x в /{$adminDirName}/system/menu/nod.function.php\n";
             }
         }
 
@@ -272,7 +286,6 @@ $isRun = ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['run_update']));
                 echo "  [ОК] Обновлены строковые функции PHP 8.x в /{$fnRel}\n";
             }
         }
-
         // Добавление password_hash / password_verify в /core/function.php
         $funcFile = $rootDir . '/core/function.php';
         if (is_file($funcFile)) {
